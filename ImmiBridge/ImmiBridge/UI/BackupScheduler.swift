@@ -1,6 +1,9 @@
 import Foundation
 import Combine
 import SwiftUI
+#if SWIFT_PACKAGE
+import SchedulerTestSupport
+#endif
 
 @MainActor
 final class BackupScheduler: ObservableObject {
@@ -154,13 +157,14 @@ final class BackupScheduler: ObservableObject {
 
     private var timer: Timer?
     private var cancellables = Set<AnyCancellable>()
-    private let defaults = UserDefaults.standard
+    private let defaults: UserDefaults
     private weak var viewModel: PhotoBackupViewModel?
     private var isLoadingSettings = false
 
     // MARK: - Initialization
 
-    init() {
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         loadSettings()
         observeWakeNotification()
     }
@@ -367,8 +371,13 @@ final class BackupScheduler: ObservableObject {
 
         // Don't trigger if already running
         if viewModel.isRunning {
-            // Reschedule for later
-            reschedule()
+            // The interval due date remains in the past while a backup is running.
+            // Recomputing it here would synchronously recurse through reschedule().
+            timer?.invalidate()
+            nextBackupDate = Date().addingTimeInterval(60)
+            timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: false) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.triggerScheduledBackup() }
+            }
             return
         }
 
