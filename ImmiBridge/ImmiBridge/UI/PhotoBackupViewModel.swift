@@ -180,6 +180,7 @@ final class PhotoBackupViewModel: ObservableObject {
     @Published private(set) var immichExistChecked: Int = 0
     @Published private(set) var immichExistTotal: Int = 0
     @Published private(set) var immichSyncInProgress: Bool = false
+    @Published private(set) var dryRunScanOnly = false
     @Published private(set) var lastDryRunPlan: DryRunPlan? = nil
 
     // iCloud download state
@@ -717,6 +718,9 @@ final class PhotoBackupViewModel: ObservableObject {
         failedUploadCount = countFailedUploadRecords(in: failedUploadsDir)
 
         outcomes = UploadSummary()
+        for (id, result) in session?.pendingOutcomes ?? [:] {
+            outcomes.record(id, result)
+        }
         errorLines = []
         let albumScope: PhotoBackupOptions.AlbumScope = {
             switch albumSource {
@@ -888,9 +892,7 @@ final class PhotoBackupViewModel: ObservableObject {
                             )
                             Task { @MainActor in
                                 weakSelf?.appendLog("Immich Files: uploaded \(r.uploadedFiles), skipped \(r.skippedExisting), replaced \(r.replacedFiles), errors \(r.errorCount)")
-                                if r.replacedFiles > 0 {
-                                    weakSelf?.replacedCount += r.replacedFiles
-                                }
+
                             }
                         }
                     }
@@ -905,15 +907,19 @@ final class PhotoBackupViewModel: ObservableObject {
                     self.errorCount = max(self.errorCount, result.errorCount)
                     self.failedUploadCount = self.countFailedUploadRecords(in: self.currentFailedUploadsDir)
 
-                    if dryRunValue, let plan = result.dryRunPlan {
-                        self.lastDryRunPlan = plan
-                        self.statusText = "Dry run · \(plan.assetsScanned) source items · \(plan.immichPlannedUploads) candidate files before deduplication"
-                        self.appendLog(self.statusText)
-                        if !plan.notes.isEmpty {
-                            for n in plan.notes {
-                                self.appendLog("Dry run note: \(n)")
+                    if dryRunValue {
+                        self.dryRunScanOnly = immichUploadConfig == nil
+                        self.lastDryRunPlan = result.dryRunPlan
+                        var summary = "Dry run"
+                        if let plan = result.dryRunPlan {
+                            summary += " · \(plan.assetsScanned) Photos items"
+                            if immichUploadConfig != nil {
+                                summary += " · \(plan.immichPlannedUploads) candidate files before deduplication"
                             }
                         }
+                        if let fileSummaryConst { summary += " · \(fileSummaryConst)" }
+                        self.statusText = summary
+                        self.appendLog(summary)
                         self.dryRun = false
                         self.checkForResumableSession()
                         self.isRunning = false
@@ -930,6 +936,7 @@ final class PhotoBackupViewModel: ObservableObject {
                         updatedSession.errorAssetIds = result.errorAssetIds
                         updatedSession.pauseIndex = result.pauseIndex ?? 0
                         updatedSession.totalAssetsAtPause = Int(self.progressTotal)
+                        updatedSession.pendingOutcomes = self.outcomes.pending(excluding: result.processedAssetIds)
                         updatedSession.stats = BackupSessionStats(
                             uploadedCount: self.uploadedCount,
                             skippedCount: self.skippedCount,
@@ -1293,8 +1300,7 @@ final class PhotoBackupViewModel: ObservableObject {
                 immichExistTotal = 0
             }
             if msg.hasPrefix("ERROR") { appendError(msg) }
-            if msg.hasPrefix("ERROR Immich: upload failed for file") || msg.hasPrefix("ERROR processing")
-                || msg.hasPrefix("ERROR exporting") || msg.hasPrefix("ERROR Files:") {
+            if msg.hasPrefix("ERROR Files:") {
                 errorCount += 1
             }
 

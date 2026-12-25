@@ -950,9 +950,9 @@ private extension ContentView {
 
                 if let plan = model.lastDryRunPlan {
                     VStack(spacing: 2) {
-                        Text("\(plan.assetsScanned) items • \(plan.immichPlannedUploads) files")
+                        Text(model.dryRunScanOnly ? "\(plan.assetsScanned) items" : "\(plan.assetsScanned) items • \(plan.immichPlannedUploads) files")
                             .font(.headline)
-                        Text("Dry run • before deduplication")
+                        Text(model.dryRunScanOnly ? "Dry run • scan only" : "Dry run • before deduplication")
                             .font(.caption)
                     }
                     .frame(width: 220)

@@ -16,3 +16,16 @@ import Testing
         #expect(summary[.uploaded] == 0)
     }
 }
+
+@Test func resumeUploadedPhoto() {
+    var summary = UploadSummary()
+    summary.record("pending", .uploaded)
+    summary.record("finished", .skipped)
+    let pending = summary.pending(excluding: ["finished"])
+    #expect(pending == ["pending": .uploaded])
+    var resumed = UploadSummary()
+    for (id, outcome) in pending { resumed.record(id, outcome) }
+    resumed.record("pending", .skipped)
+    #expect(resumed[.uploaded] == 1)
+    #expect(resumed[.skipped] == 0)
+}

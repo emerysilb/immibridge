@@ -1,4 +1,4 @@
-public enum UploadOutcome: Int, Sendable {
+public enum UploadOutcome: Int, Codable, Sendable {
     case skipped, uploaded, replaced, failed
 }
 
@@ -8,6 +8,11 @@ struct UploadSummary {
     private var totals: [UploadOutcome: Int] = [:]
 
     subscript(_ result: UploadOutcome) -> Int { totals[result, default: 0] }
+
+    /// Successful work on items still awaiting a stack at pause time.
+    func pending(excluding processed: Set<String>) -> [String: UploadOutcome] {
+        outcomes.filter { !processed.contains($0.key) && $0.value != .failed }
+    }
 
     struct Change { let previous: UploadOutcome? }
 
