@@ -529,6 +529,7 @@ public struct PhotoBackupOptions: Sendable {
 }
 
 public enum PhotoBackupProgress: Sendable {
+    case uploadOutcome(source: String, result: UploadOutcome)
     case scanning
     case willExport(totalAssets: Int)
     case exporting(index: Int, total: Int, localIdentifier: String, baseName: String, mediaTypeRaw: Int)
@@ -968,7 +969,7 @@ public final class PhotoBackupExporter {
 
         let immichUploadErrorCounter = AtomicCounter()
         let progressWrapped: @Sendable (PhotoBackupProgress) -> Void = { event in
-            if case .message(let msg) = event, msg.hasPrefix("ERROR Immich upload failed") {
+            if case .uploadOutcome(_, .failed) = event {
                 immichUploadErrorCounter.increment()
             }
             progress(event)
@@ -3980,6 +3981,7 @@ private final class ImmichUploadPipeline {
         let shouldUseFastExistSkip = !(immich.syncAlbums || immich.updateChangedAssets) && !useChecksumPrecheck
         if shouldUseFastExistSkip, shouldSkipBecauseExists(deviceAssetId: deviceAssetId) {
             progress(.message("Immich: exists, skipping upload (\(deviceAssetId))"))
+            progress(.uploadOutcome(source: String(deviceAssetId.prefix { $0 != ":" }), result: .skipped))
             if let deleteAfterUpload {
                 try? FileManager.default.removeItem(at: deleteAfterUpload)
             }
@@ -3999,6 +4001,7 @@ private final class ImmichUploadPipeline {
 	            }
             if case .failure(let error) = result {
                 progress(.message("ERROR Immich upload failed (\(deviceAssetId)): \(error)"))
+                progress(.uploadOutcome(source: String(deviceAssetId.prefix { $0 != ":" }), result: .failed))
             }
         }
 
@@ -4239,6 +4242,7 @@ private final class ImmichUploadPipeline {
                     let r = byId[work.deviceAssetId]
                     if let r, r.action == "reject", r.reason == "duplicate" {
                         self.progress(.message("Immich: duplicate, skipping upload (\(work.deviceAssetId))"))
+                        self.progress(.uploadOutcome(source: String(work.deviceAssetId.prefix { $0 != ":" }), result: .skipped))
                         if let deleteAfterUpload = work.deleteAfterUpload {
                             try? FileManager.default.removeItem(at: deleteAfterUpload)
                         }
@@ -4269,6 +4273,7 @@ private final class ImmichUploadPipeline {
                                 if let existingId {
                                     self.progress(.message("Immich: replacing existing asset (\(work.deviceAssetId))"))
                                     try runSync { try await self.client.deleteAssets(assetIds: [existingId]) }
+                                    self.progress(.uploadOutcome(source: String(work.deviceAssetId.prefix { $0 != ":" }), result: .replaced))
                                 } else {
                                     self.progress(.message("ERROR Immich: could not resolve existing asset id (\(work.deviceAssetId)); uploading may fail"))
                                 }
@@ -4332,6 +4337,7 @@ private final class ImmichUploadPipeline {
                     )
                 }
                 self.progress(.message("Immich: upload \(result.status) (\(work.deviceAssetId))"))
+                self.progress(.uploadOutcome(source: String(work.deviceAssetId.prefix { $0 != ":" }), result: result.status == "duplicate" ? .skipped : .uploaded))
                 if let deleteAfterUpload = work.deleteAfterUpload {
                     try? FileManager.default.removeItem(at: deleteAfterUpload)
                 }

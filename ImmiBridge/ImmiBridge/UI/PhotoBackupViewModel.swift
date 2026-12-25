@@ -204,9 +204,8 @@ final class PhotoBackupViewModel: ObservableObject {
     private var imagesSeen: Int = 0
     private var didShowFirstThumbnail: Bool = false
     private var lastThumbnailRequestId: PHImageRequestID?
-    private var skippedAssetIds: Set<String> = []  // Track asset-level skips (not file-level)
-    private var replacedAssetIds: Set<String> = [] // Track asset-level replacements to avoid double-counting
-    private var countedImmichUploadErrorAssetIds: Set<String> = []
+    private var outcomes = UploadSummary()
+    private var resumedIDs: Set<String> = []
     private var currentFailedUploadsDir: URL? = nil
     private var logBuffer: [LogLine] = []
     private var logFlushTask: Task<Void, Never>?
@@ -605,13 +604,13 @@ final class PhotoBackupViewModel: ObservableObject {
             skippedCount = session.stats.skippedCount
             errorCount = session.stats.errorCount
             replacedCount = session.stats.replacedCount
-            skippedAssetIds = session.processedAssetIds  // Don't re-count assets from previous session
+            resumedIDs = session.processedAssetIds  // Don't re-count assets from previous session
         } else {
             uploadedCount = 0
             skippedCount = 0
             errorCount = 0
             replacedCount = 0
-            skippedAssetIds = []
+            resumedIDs = []
         }
         immichExistChecked = 0
         immichExistTotal = 0
@@ -717,7 +716,7 @@ final class PhotoBackupViewModel: ObservableObject {
         try? FileManager.default.createDirectory(at: failedUploadsDir, withIntermediateDirectories: true, attributes: nil)
         failedUploadCount = countFailedUploadRecords(in: failedUploadsDir)
 
-        countedImmichUploadErrorAssetIds = []
+        outcomes = UploadSummary()
         errorLines = []
         let albumScope: PhotoBackupOptions.AlbumScope = {
             switch albumSource {
@@ -908,13 +907,8 @@ final class PhotoBackupViewModel: ObservableObject {
 
                     if dryRunValue, let plan = result.dryRunPlan {
                         self.lastDryRunPlan = plan
-                        // Reuse the existing summary counters area for the dry-run results.
-                        // Note: these counts are "upload items" (still/video/edited), not Photos asset count.
-                        self.uploadedCount = max(0, plan.immichPlannedUploads - plan.immichWouldSkipExisting - plan.immichWouldReplaceExisting)
-                        self.skippedCount = plan.immichWouldSkipExisting
-                        self.replacedCount = plan.immichWouldReplaceExisting
-                        self.statusText = "Dry run (device id): would upload \(self.uploadedCount), skip \(plan.immichWouldSkipExisting), replace \(plan.immichWouldReplaceExisting) (\(plan.assetsScanned) assets scanned)"
-                        self.appendLog("Dry run complete: planned \(plan.immichPlannedUploads) uploads — would upload \(self.uploadedCount), skip \(plan.immichWouldSkipExisting), replace \(plan.immichWouldReplaceExisting)")
+                        self.statusText = "Dry run · \(plan.assetsScanned) source items · \(plan.immichPlannedUploads) candidate files before deduplication"
+                        self.appendLog(self.statusText)
                         if !plan.notes.isEmpty {
                             for n in plan.notes {
                                 self.appendLog("Dry run note: \(n)")
@@ -1261,6 +1255,14 @@ final class PhotoBackupViewModel: ObservableObject {
             isDownloadingFromiCloud = false
             iCloudDownloadStartTime = nil
             iCloudTimeoutRemaining = nil
+        case .uploadOutcome(let source, let result):
+            guard !resumedIDs.contains(source) else { return }
+            let old = outcomes.totals
+            outcomes.record(source, result)
+            uploadedCount += outcomes.totals[.uploaded, default: 0] - old[.uploaded, default: 0]
+            skippedCount += outcomes.totals[.skipped, default: 0] - old[.skipped, default: 0]
+            replacedCount += outcomes.totals[.replaced, default: 0] - old[.replaced, default: 0]
+            errorCount += outcomes.totals[.failed, default: 0] - old[.failed, default: 0]
         case .message(let msg):
             appendLog(msg)
             // Only show errors in status text during Immich sync (progress row handles the rest)
@@ -1282,63 +1284,10 @@ final class PhotoBackupViewModel: ObservableObject {
                 immichExistChecked = 0
                 immichExistTotal = 0
             }
-            // Track upload/skip/error counts from messages
-            // Count at asset level, not file level (Live Photos have multiple files per asset)
-            if msg.hasPrefix("ERROR") {
-                appendError(msg)
-            }
-            if msg.hasPrefix("ERROR Immich upload failed") {
-                if let baseAssetId = extractBaseAssetId(from: msg) {
-                    if !countedImmichUploadErrorAssetIds.contains(baseAssetId) {
-                        countedImmichUploadErrorAssetIds.insert(baseAssetId)
-                        errorCount += 1
-                    }
-                } else {
-                    errorCount += 1
-                }
-            } else if msg.hasPrefix("ERROR Immich: upload failed for file") {
+            if msg.hasPrefix("ERROR") { appendError(msg) }
+            if msg.hasPrefix("ERROR Immich: upload failed for file") || msg.hasPrefix("ERROR processing")
+                || msg.hasPrefix("ERROR exporting") || msg.hasPrefix("ERROR Files:") {
                 errorCount += 1
-            } else if msg.hasPrefix("ERROR processing") || msg.hasPrefix("ERROR exporting") {
-                errorCount += 1
-            } else if msg.hasPrefix("ERROR Files:") {
-                errorCount += 1
-            } else if msg.contains("skipping upload") {
-                // Messages like "Immich: exists, skipping upload (deviceAssetId)"
-                // or "Immich: duplicate, skipping upload (deviceAssetId)"
-                if let baseAssetId = extractBaseAssetId(from: msg) {
-                    if !skippedAssetIds.contains(baseAssetId) {
-                        skippedAssetIds.insert(baseAssetId)
-                        skippedCount += 1
-                    }
-                }
-            } else if msg.contains("Immich: upload created") {
-                // Actually uploaded to server - "Immich: upload created (deviceAssetId)"
-                if let baseAssetId = extractBaseAssetId(from: msg) {
-                    if !skippedAssetIds.contains(baseAssetId) {
-                        skippedAssetIds.insert(baseAssetId)
-                        uploadedCount += 1
-                    }
-                } else {
-                    uploadedCount += 1
-                }
-            } else if msg.contains("Immich: upload duplicate") {
-                // Server found it already exists by checksum - "Immich: upload duplicate (deviceAssetId)"
-                if let baseAssetId = extractBaseAssetId(from: msg) {
-                    if !skippedAssetIds.contains(baseAssetId) {
-                        skippedAssetIds.insert(baseAssetId)
-                        skippedCount += 1
-                    }
-                }
-            } else if msg.contains("replacing existing asset") || msg.contains("Immich: replacing existing asset") {
-                // Count replacements
-                if let baseAssetId = extractBaseAssetId(from: msg) {
-                    if !replacedAssetIds.contains(baseAssetId) {
-                        replacedAssetIds.insert(baseAssetId)
-                        replacedCount += 1
-                    }
-                } else {
-                    replacedCount += 1
-                }
             }
 
             if msg.hasPrefix("Immich: recorded failed upload") {
@@ -1637,7 +1586,7 @@ final class PhotoBackupViewModel: ObservableObject {
         errorCount = 0
         replacedCount = 0
         failedUploadCount = 0
-        countedImmichUploadErrorAssetIds = []
+        outcomes = UploadSummary()
         immichExistChecked = 0
         immichExistTotal = 0
         immichSyncInProgress = false
@@ -1664,31 +1613,6 @@ final class PhotoBackupViewModel: ObservableObject {
             return URL(fileURLWithPath: destinationPath, isDirectory: true)
         }
         return nil
-    }
-
-    /// Extract the base asset ID from a message like "Immich: upload created (deviceAssetId)"
-    /// Strips suffixes like ":edited", ":pairedVideo", ":video" to get the base localIdentifier
-    private func extractBaseAssetId(from message: String) -> String? {
-        // Find content in parentheses at the end: "... (deviceAssetId)"
-        guard let openParen = message.lastIndex(of: "("),
-              let closeParen = message.lastIndex(of: ")"),
-              openParen < closeParen else {
-            return nil
-        }
-
-        let startIndex = message.index(after: openParen)
-        let deviceAssetId = String(message[startIndex..<closeParen])
-
-        // Strip known suffixes to get base asset ID
-        // Suffixes: ":edited", ":pairedVideo", ":video"
-        let suffixes = [":edited", ":pairedVideo", ":video"]
-        for suffix in suffixes {
-            if deviceAssetId.hasSuffix(suffix) {
-                return String(deviceAssetId.dropLast(suffix.count))
-            }
-        }
-
-        return deviceAssetId
     }
 
     private func fetchThumbnail(localIdentifier: String, label: String) {

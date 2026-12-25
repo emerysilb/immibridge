@@ -196,6 +196,7 @@ public final class FileImmichSyncer {
                         } else {
                             skipped += 1
                             progress(.message("Immich: exists, skipping upload (\(id))"))
+                            progress(.uploadOutcome(source: id, result: .skipped))
                             continue
                         }
                     } catch {
@@ -206,6 +207,7 @@ public final class FileImmichSyncer {
                 } else {
                     skipped += 1
                     progress(.message("Immich: exists, skipping upload (\(id))"))
+                    progress(.uploadOutcome(source: id, result: .skipped))
                     continue
                 }
             }
@@ -236,6 +238,7 @@ public final class FileImmichSyncer {
                     if let first = results.first, first.action == "reject", first.reason == "duplicate" {
                         skipped += 1
                         progress(.message("Immich: exists, skipping upload (\(id))"))
+                        progress(.uploadOutcome(source: id, result: .skipped))
                         evictUbiquitousItemIfPossible(file.url)
                         continue
                     }
@@ -270,6 +273,7 @@ public final class FileImmichSyncer {
                 }
                 uploaded += 1
                 progress(.message("Immich: upload created (\(id))"))
+                progress(.uploadOutcome(source: id, result: .uploaded))
                 evictUbiquitousItemIfPossible(file.url)
             } catch {
                 errors += 1

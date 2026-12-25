@@ -948,6 +948,15 @@ private extension ContentView {
                         .stroke(Color.white.opacity(0.08), lineWidth: 1)
                 }
 
+                if let plan = model.lastDryRunPlan {
+                    VStack(spacing: 2) {
+                        Text("\(plan.assetsScanned) items • \(plan.immichPlannedUploads) files")
+                            .font(.headline)
+                        Text("Dry run • before deduplication")
+                            .font(.caption)
+                    }
+                    .frame(width: 220)
+                } else {
                 HStack(spacing: 16) {
                     VStack(spacing: 2) {
                         Text("\(model.uploadedCount)")
@@ -991,6 +1000,7 @@ private extension ContentView {
                     }
                 }
                 .frame(width: 220, alignment: .center)
+                }
 
                 HStack(spacing: 10) {
                     Button {
