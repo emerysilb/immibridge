@@ -942,7 +942,9 @@ final class PhotoBackupViewModel: ObservableObject {
                     } else {
                         // Completed or cancelled - clear session
                         self.clearSessionState()
-                        if let fileSummaryConst {
+                        if self.destinationMode == .immich && !self.metadataSyncOnlyMode {
+                            self.statusText = "Done. Uploaded \(self.uploadedCount), skipped \(self.skippedCount), replaced \(self.replacedCount), errors \(self.errorCount)."
+                        } else if let fileSummaryConst {
                             if sourceModeValue == .files {
                                 self.statusText = "Done. \(fileSummaryConst)"
                             } else {
@@ -1218,6 +1220,15 @@ final class PhotoBackupViewModel: ObservableObject {
         NSWorkspace.shared.open(url)
     }
 
+    private func adjust(_ outcome: UploadOutcome, by delta: Int) {
+        switch outcome {
+        case .uploaded: uploadedCount += delta
+        case .skipped: skippedCount += delta
+        case .replaced: replacedCount += delta
+        case .failed: errorCount += delta
+        }
+    }
+
     private func handleProgress(_ event: PhotoBackupProgress) {
         switch event {
         case .scanning:
@@ -1257,12 +1268,9 @@ final class PhotoBackupViewModel: ObservableObject {
             iCloudTimeoutRemaining = nil
         case .uploadOutcome(let source, let result):
             guard !resumedIDs.contains(source) else { return }
-            let old = outcomes.totals
-            outcomes.record(source, result)
-            uploadedCount += outcomes.totals[.uploaded, default: 0] - old[.uploaded, default: 0]
-            skippedCount += outcomes.totals[.skipped, default: 0] - old[.skipped, default: 0]
-            replacedCount += outcomes.totals[.replaced, default: 0] - old[.replaced, default: 0]
-            errorCount += outcomes.totals[.failed, default: 0] - old[.failed, default: 0]
+            guard let change = outcomes.record(source, result) else { return }
+            if let previous = change.previous { adjust(previous, by: -1) }
+            adjust(result, by: 1)
         case .message(let msg):
             appendLog(msg)
             // Only show errors in status text during Immich sync (progress row handles the rest)

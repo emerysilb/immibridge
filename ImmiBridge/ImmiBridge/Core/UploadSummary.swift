@@ -5,16 +5,21 @@ public enum UploadOutcome: Int, Sendable {
 /// One source item may produce a still, motion video and edit, in any order.
 struct UploadSummary {
     private var outcomes: [String: UploadOutcome] = [:]
-    private(set) var totals: [UploadOutcome: Int] = [:]
+    private var totals: [UploadOutcome: Int] = [:]
 
     subscript(_ result: UploadOutcome) -> Int { totals[result, default: 0] }
 
-    mutating func record(_ id: String, _ result: UploadOutcome) {
-        if let previous = outcomes[id] {
-            guard previous.rawValue < result.rawValue else { return }
+    struct Change { let previous: UploadOutcome? }
+
+    @discardableResult
+    mutating func record(_ id: String, _ result: UploadOutcome) -> Change? {
+        let previous = outcomes[id]
+        if let previous {
+            guard previous.rawValue < result.rawValue else { return nil }
             totals[previous, default: 0] -= 1
         }
         outcomes[id] = result
         totals[result, default: 0] += 1
+        return Change(previous: previous)
     }
 }
