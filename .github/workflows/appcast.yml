@@ -54,6 +54,13 @@ jobs:
             --pattern "*.dmg"
           ls -la /tmp/immi-assets
 
+      - name: Verify and extract Sparkle tools
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL -o sparkle.zip https://github.com/sparkle-project/Sparkle/releases/download/2.11.1/Sparkle-for-Swift-Package-Manager.zip
+          echo "a2117a9371eae8058cee212525e16c0613b553ab068e66e70642e3b0a3ef9628  sparkle.zip" | shasum -a 256 -c -
+          unzip -q sparkle.zip -d sparkle
+
       - name: Generate appcast
         env:
           SPARKLE_PRIVATE_KEY: "-"
@@ -61,12 +68,8 @@ jobs:
           GITHUB_REPO: ${{ github.repository }}
           TAG: ${{ steps.release.outputs.tag }}
           ASSETS_DIR: /tmp/immi-assets
-          SPARKLE_TOOLS_DIR: /tmp/sparkle/bin
+          SPARKLE_TOOLS_DIR: ${{ runner.temp }}/sparkle/bin
         run: |
-          mkdir -p /tmp/sparkle
-          curl -L -o /tmp/sparkle.zip \
-            https://github.com/sparkle-project/Sparkle/releases/download/2.6.4/Sparkle-for-Swift-Package-Manager.zip
-          unzip -q /tmp/sparkle.zip -d /tmp/sparkle
           scripts/generate_appcast.sh
 
       - name: Verify appcast
