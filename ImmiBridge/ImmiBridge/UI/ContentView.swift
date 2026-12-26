@@ -948,49 +948,59 @@ private extension ContentView {
                         .stroke(Color.white.opacity(0.08), lineWidth: 1)
                 }
 
-                HStack(spacing: 16) {
+                if let plan = model.lastDryRunPlan {
                     VStack(spacing: 2) {
-                        Text("\(model.uploadedCount)")
-                            .font(.system(.title2, design: .rounded).bold())
-                            .foregroundStyle(DesignSystem.Colors.accentPrimary)
-                        Text("Uploaded")
-                            .font(.system(.caption2, design: .rounded))
-                            .foregroundStyle(DesignSystem.Colors.textSecondary)
+                        Text(model.dryRunScanOnly ? "\(plan.assetsScanned) items" : "\(plan.assetsScanned) items • \(plan.immichPlannedUploads) files")
+                            .font(.headline)
+                        Text(model.dryRunScanOnly ? "Dry run • scan only" : "Dry run • before deduplication")
+                            .font(.caption)
                     }
-                    VStack(spacing: 2) {
-                        Text("\(model.skippedCount)")
-                            .font(.system(.title2, design: .rounded).bold())
-                            .foregroundStyle(Color.orange)
-                        Text("Skipped")
-                            .font(.system(.caption2, design: .rounded))
-                            .foregroundStyle(DesignSystem.Colors.textSecondary)
-                    }
-                    VStack(spacing: 2) {
-                        Text("\(model.replacedCount)")
-                            .font(.system(.title2, design: .rounded).bold())
-                            .foregroundStyle(DesignSystem.Colors.textSecondary)
-                        Text("Replaced")
-                            .font(.system(.caption2, design: .rounded))
-                            .foregroundStyle(DesignSystem.Colors.textSecondary)
-                    }
-                    VStack(spacing: 2) {
-                        Button {
-                            showErrorsSheet = true
-                        } label: {
-                            VStack(spacing: 2) {
-                                Text("\(model.errorCount)")
-                                    .font(.system(.title2, design: .rounded).bold())
-                                    .foregroundStyle(model.errorCount > 0 ? Color.red : DesignSystem.Colors.textSecondary)
-                                Text("Errors")
-                                    .font(.system(.caption2, design: .rounded))
-                                    .foregroundStyle(DesignSystem.Colors.textSecondary)
-                            }
+                    .frame(width: 220)
+                } else {
+                    HStack(spacing: 16) {
+                        VStack(spacing: 2) {
+                            Text("\(model.uploadedCount)")
+                                .font(.system(.title2, design: .rounded).bold())
+                                .foregroundStyle(DesignSystem.Colors.accentPrimary)
+                            Text("Uploaded")
+                                .font(.system(.caption2, design: .rounded))
+                                .foregroundStyle(DesignSystem.Colors.textSecondary)
                         }
-                        .buttonStyle(.plain)
-                        .help("View errors and failed uploads")
+                        VStack(spacing: 2) {
+                            Text("\(model.skippedCount)")
+                                .font(.system(.title2, design: .rounded).bold())
+                                .foregroundStyle(Color.orange)
+                            Text("Skipped")
+                                .font(.system(.caption2, design: .rounded))
+                                .foregroundStyle(DesignSystem.Colors.textSecondary)
+                        }
+                        VStack(spacing: 2) {
+                            Text("\(model.replacedCount)")
+                                .font(.system(.title2, design: .rounded).bold())
+                                .foregroundStyle(DesignSystem.Colors.textSecondary)
+                            Text("Replaced")
+                                .font(.system(.caption2, design: .rounded))
+                                .foregroundStyle(DesignSystem.Colors.textSecondary)
+                        }
+                        VStack(spacing: 2) {
+                            Button {
+                                showErrorsSheet = true
+                            } label: {
+                                VStack(spacing: 2) {
+                                    Text("\(model.errorCount)")
+                                        .font(.system(.title2, design: .rounded).bold())
+                                        .foregroundStyle(model.errorCount > 0 ? Color.red : DesignSystem.Colors.textSecondary)
+                                    Text("Errors")
+                                        .font(.system(.caption2, design: .rounded))
+                                        .foregroundStyle(DesignSystem.Colors.textSecondary)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .help("View errors and failed uploads")
+                        }
                     }
+                    .frame(width: 220, alignment: .center)
                 }
-                .frame(width: 220, alignment: .center)
 
                 HStack(spacing: 10) {
                     Button {

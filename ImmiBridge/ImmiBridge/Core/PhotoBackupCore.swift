@@ -83,6 +83,7 @@ public struct BackupSessionState: Codable, Sendable {
     public var configSnapshot: BackupConfigSnapshot
 
     /// Statistics from the session so far
+    public var pendingOutcomes: [String: UploadOutcome]?
     public var stats: BackupSessionStats
 
     public init(
@@ -529,6 +530,7 @@ public struct PhotoBackupOptions: Sendable {
 }
 
 public enum PhotoBackupProgress: Sendable {
+    case uploadOutcome(source: String, result: UploadOutcome)
     case scanning
     case willExport(totalAssets: Int)
     case exporting(index: Int, total: Int, localIdentifier: String, baseName: String, mediaTypeRaw: Int)
@@ -966,10 +968,24 @@ public final class PhotoBackupExporter {
         // Helper to interrupt polling loops quickly when user clicks Stop
         let shouldStop: () -> Bool = { runState() != .running }
 
-        let immichUploadErrorCounter = AtomicCounter()
+        final class FailedSources: @unchecked Sendable {
+            private let lock = NSLock()
+            private var sources: Set<String> = []
+            func insert(_ id: String) {
+                lock.lock()
+                defer { lock.unlock() }
+                sources.insert(id)
+            }
+            func snapshot() -> Set<String> {
+                lock.lock()
+                defer { lock.unlock() }
+                return sources
+            }
+        }
+        let failedSources = FailedSources()
         let progressWrapped: @Sendable (PhotoBackupProgress) -> Void = { event in
-            if case .message(let msg) = event, msg.hasPrefix("ERROR Immich upload failed") {
-                immichUploadErrorCounter.increment()
+            if case .uploadOutcome(let source, .failed) = event {
+                failedSources.insert(source)
             }
             progress(event)
         }
@@ -1466,7 +1482,9 @@ public final class PhotoBackupExporter {
 
             let wouldUploadNew = max(0, plannedUploads - wouldSkipExisting - wouldReplaceExisting)
             progressWrapped(.message("Dry run plan: scanned \(totalAssets) assets (\(imagesScanned) images, \(videosScanned) videos, \(livePhotosScanned) Live Photos)"))
-            if duplicatePredictionAvailable {
+            if options.immichUpload == nil {
+                progressWrapped(.message("Dry run: scan only, no Immich target"))
+            } else if duplicatePredictionAvailable {
                 progressWrapped(.message("Dry run plan: Immich planned \(plannedUploads) upload(s) — would upload \(wouldUploadNew), skip existing \(wouldSkipExisting), replace existing \(wouldReplaceExisting)"))
             } else {
                 progressWrapped(.message("Dry run plan: Immich would consider \(plannedUploads) upload(s) — how many are already on the server is unknown here (Immich v3 has no device-id exist check); the real run skips checksum-duplicates"))
@@ -1819,7 +1837,6 @@ public final class PhotoBackupExporter {
                             progressWrapped(.message("Stopped by user during live video export"))
                         } catch {
                             assetHadAnyError = true
-                            errors += 1
                             progressWrapped(.message("ERROR processing live video: \(error)"))
                         }
                     }
@@ -1870,7 +1887,6 @@ public final class PhotoBackupExporter {
                             progressWrapped(.message("Stopped by user during still export"))
                         } catch {
                             assetHadAnyError = true
-                            errors += 1
                             progressWrapped(.message("ERROR processing still: \(error)"))
                         }
                     }
@@ -1922,7 +1938,6 @@ public final class PhotoBackupExporter {
                             progressWrapped(.message("Stopped by user during adjustments export"))
                         } catch {
                             assetHadAnyError = true
-                            errors += 1
                             progressWrapped(.message("ERROR processing adjustments: \(error)"))
                         }
                     }
@@ -1974,7 +1989,6 @@ public final class PhotoBackupExporter {
                             progressWrapped(.message("Stopped by user during video export"))
                         } catch {
                             assetHadAnyError = true
-                            errors += 1
                             progressWrapped(.message("ERROR processing video: \(error)"))
                         }
                     }
@@ -2044,7 +2058,6 @@ public final class PhotoBackupExporter {
                                 progressWrapped(.message("Stopped by user during edited image export"))
                             } catch {
                                 assetHadAnyError = true
-                                errors += 1
                                 progressWrapped(.message("ERROR exporting edited image: \(error)"))
                             }
                         }
@@ -2077,7 +2090,6 @@ public final class PhotoBackupExporter {
                             progressWrapped(.message("Stopped by user during edited image export"))
                         } catch {
                             assetHadAnyError = true
-                            errors += 1
                             progressWrapped(.message("ERROR exporting edited image: \(error)"))
                         }
                     }
@@ -2114,7 +2126,6 @@ public final class PhotoBackupExporter {
                                 progressWrapped(.message("Stopped by user during edited video export"))
                             } catch {
                                 assetHadAnyError = true
-                                errors += 1
                                 progressWrapped(.message("ERROR exporting edited video: \(error)"))
                             }
                         }
@@ -2128,7 +2139,7 @@ public final class PhotoBackupExporter {
                 processedIds.insert(asset.localIdentifier)
             } else if assetHadAnyError {
                 completed += 1
-                errorIds.insert(asset.localIdentifier)
+                progressWrapped(.uploadOutcome(source: asset.localIdentifier, result: .failed))
                 processedIds.insert(asset.localIdentifier)
             } else if assetAllSkipped {
                 skipped += 1
@@ -2533,7 +2544,9 @@ public final class PhotoBackupExporter {
             }
         }
 
-        errors += immichUploadErrorCounter.value
+        let failures = failedSources.snapshot()
+        errorIds.formUnion(failures)
+        errors += failures.count
 
         return PhotoBackupResult(
             attemptedAssets: attempted,
@@ -3980,6 +3993,7 @@ private final class ImmichUploadPipeline {
         let shouldUseFastExistSkip = !(immich.syncAlbums || immich.updateChangedAssets) && !useChecksumPrecheck
         if shouldUseFastExistSkip, shouldSkipBecauseExists(deviceAssetId: deviceAssetId) {
             progress(.message("Immich: exists, skipping upload (\(deviceAssetId))"))
+            progress(.uploadOutcome(source: String(deviceAssetId.prefix { $0 != ":" }), result: .skipped))
             if let deleteAfterUpload {
                 try? FileManager.default.removeItem(at: deleteAfterUpload)
             }
@@ -3999,6 +4013,7 @@ private final class ImmichUploadPipeline {
 	            }
             if case .failure(let error) = result {
                 progress(.message("ERROR Immich upload failed (\(deviceAssetId)): \(error)"))
+                progress(.uploadOutcome(source: String(deviceAssetId.prefix { $0 != ":" }), result: .failed))
             }
         }
 
@@ -4239,6 +4254,7 @@ private final class ImmichUploadPipeline {
                     let r = byId[work.deviceAssetId]
                     if let r, r.action == "reject", r.reason == "duplicate" {
                         self.progress(.message("Immich: duplicate, skipping upload (\(work.deviceAssetId))"))
+                        self.progress(.uploadOutcome(source: String(work.deviceAssetId.prefix { $0 != ":" }), result: .skipped))
                         if let deleteAfterUpload = work.deleteAfterUpload {
                             try? FileManager.default.removeItem(at: deleteAfterUpload)
                         }
@@ -4269,6 +4285,7 @@ private final class ImmichUploadPipeline {
                                 if let existingId {
                                     self.progress(.message("Immich: replacing existing asset (\(work.deviceAssetId))"))
                                     try runSync { try await self.client.deleteAssets(assetIds: [existingId]) }
+                                    self.progress(.uploadOutcome(source: String(work.deviceAssetId.prefix { $0 != ":" }), result: .replaced))
                                 } else {
                                     self.progress(.message("ERROR Immich: could not resolve existing asset id (\(work.deviceAssetId)); uploading may fail"))
                                 }
@@ -4332,6 +4349,7 @@ private final class ImmichUploadPipeline {
                     )
                 }
                 self.progress(.message("Immich: upload \(result.status) (\(work.deviceAssetId))"))
+                self.progress(.uploadOutcome(source: String(work.deviceAssetId.prefix { $0 != ":" }), result: result.status == "duplicate" ? .skipped : .uploaded))
                 if let deleteAfterUpload = work.deleteAfterUpload {
                     try? FileManager.default.removeItem(at: deleteAfterUpload)
                 }

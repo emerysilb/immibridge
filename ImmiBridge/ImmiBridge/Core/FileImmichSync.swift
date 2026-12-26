@@ -184,6 +184,7 @@ public final class FileImmichSyncer {
             progress(.fileCopying(index: idx + 1, total: files.count, relativePath: file.relPath))
 
             let id = deviceAssetId(for: file)
+            var replacing = false
             // Only reachable on v2 — `existingIds` is empty on v3 (no /assets/exist there).
             if existingIds.contains(id) {
                 if options.updateChanged {
@@ -192,20 +193,23 @@ public final class FileImmichSyncer {
                             if !options.dryRun {
                                 try runSync({ try await client.deleteAssets(assetIds: [immichId]) })
                             }
-                            replaced += 1
+                            replacing = true
                         } else {
                             skipped += 1
                             progress(.message("Immich: exists, skipping upload (\(id))"))
+                            progress(.uploadOutcome(source: id, result: .skipped))
                             continue
                         }
                     } catch {
                         errors += 1
+                        progress(.uploadOutcome(source: id, result: .failed))
                         progress(.message("ERROR Immich: failed to replace existing file \(file.relPath): \(error)"))
                         continue
                     }
                 } else {
                     skipped += 1
                     progress(.message("Immich: exists, skipping upload (\(id))"))
+                    progress(.uploadOutcome(source: id, result: .skipped))
                     continue
                 }
             }
@@ -236,6 +240,7 @@ public final class FileImmichSyncer {
                     if let first = results.first, first.action == "reject", first.reason == "duplicate" {
                         skipped += 1
                         progress(.message("Immich: exists, skipping upload (\(id))"))
+                        progress(.uploadOutcome(source: id, result: .skipped))
                         evictUbiquitousItemIfPossible(file.url)
                         continue
                     }
@@ -253,7 +258,7 @@ public final class FileImmichSyncer {
                         "modifiedAt": iso8601String(file.modifiedAt),
                     ] as [String: Any]
                 ]]
-                _ = try runSync {
+                let response = try runSync {
                     try await client.uploadAsset(
                         fileURL: file.url,
                         sha1Hex: sha1Hex,
@@ -268,11 +273,23 @@ public final class FileImmichSyncer {
                         metadata: meta
                     )
                 }
-                uploaded += 1
-                progress(.message("Immich: upload created (\(id))"))
+                let outcome: UploadOutcome
+                if response.status == "duplicate" {
+                    skipped += 1
+                    outcome = .skipped
+                } else if replacing {
+                    replaced += 1
+                    outcome = .replaced
+                } else {
+                    uploaded += 1
+                    outcome = .uploaded
+                }
+                progress(.message("Immich: upload \(response.status) (\(id))"))
+                progress(.uploadOutcome(source: id, result: outcome))
                 evictUbiquitousItemIfPossible(file.url)
             } catch {
                 errors += 1
+                progress(.uploadOutcome(source: id, result: .failed))
                 progress(.message("ERROR Immich: upload failed for file \(file.relPath): \(error)"))
             }
         }
